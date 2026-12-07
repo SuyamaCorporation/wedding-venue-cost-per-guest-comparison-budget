@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>結婚式場 ゲスト単価 比較シミュレーター</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-950 text-white min-h-screen font-sans">
+<div class="max-w-5xl mx-auto px-4 py-6">
+
+  <div class="text-center mb-6">
+    <h1 class="text-2xl font-bold text-pink-300">💍 結婚式場 費用比較シミュレーター</h1>
+    <p class="text-gray-400 text-sm mt-1">最大4式場を横並びで比較・ゲスト単価を自動計算</p>
+  </div>
+
+  <!-- Target Budget -->
+  <div class="bg-gray-900 rounded-xl p-4 mb-5 border border-gray-800 flex flex-wrap gap-4 items-center">
+    <label class="text-sm text-gray-300" for="targetBudget">🎯 目標予算:</label>
+    <div class="flex items-center gap-2">
+      <span class="text-sm text-gray-400">¥</span>
+      <input id="targetBudget" type="number" min="0" step="10000" value="3000000"
+        class="w-36 bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-pink-500"
+        aria-label="目標予算（円）" oninput="renderAll()">
+    </div>
+    <div class="flex gap-2 ml-auto">
+      <button onclick="addVenue()" id="addVenueBtn" class="bg-pink-700 hover:bg-pink-600 px-4 py-2 rounded-lg text-sm font-medium transition-colors">+ 式場を追加</button>
+      <button onclick="saveComparison()" class="bg-gray-700 hover:bg-gray-600 px-4 py-2 rounded-lg text-sm transition-colors">💾 保存</button>
+      <button onclick="loadComparison()" class="bg-gray-700 hover:bg-gray-600 px-4 py-2 rounded-lg text-sm transition-colors">📂 読込</button>
+    </div>
+  </div>
+
+  <!-- Venues Grid -->
+  <div id="venuesGrid" class="grid gap-4 mb-6"></div>
+
+  <!-- Comparison Bar Chart -->
+  <div id="chartSection" class="bg-gray-900 rounded-2xl p-5 border border-gray-800 mb-5 hidden">
+    <h2 class="text-sm font-semibold text-pink-300 mb-4">📊 費用内訳 比較チャート</h2>
+    <canvas id="barChart" height="200" aria-label="式場費用比較バーチャート" role="img"></canvas>
+  </div>
+
+  <!-- Summary Table -->
+  <div id="summarySection" class="bg-gray-900 rounded-2xl p-5 border border-gray-800 hidden">
+    <h2 class="text-sm font-semibold text-pink-300 mb-3">📋 比較サマリー</h2>
+    <div id="summaryTable"></div>
+  </div>
+</div>
+
+<script>
+const CATEGORIES = [
+  { key: 'base', label: '基本料金', color: '#ec4899' },
+  { key: 'food', label: '料理・飲物', color: '#f97316' },
+  { key: 'costume', label: '衣装', color: '#a855f7' },
+  { key: 'flowers', label: '装花', color: '#22c55e' },
+  { key: 'photo', label: '写真・映像', color: '#3b82f6' },
+  { key: 'other', label: 'その他', color: '#6b7280' },
+];
+const LS_KEY = 'wedding_comparison';
+const COLORS = ['#ec4899','#3b82f6','#22c55e','#f59e0b'];
+
+let venues = [
+  createVenue('式場 A'),
+  createVenue('式場 B'),
+];
+
+function createVenue(name='') {
+  return { name, guests: 50, notes: '', base: 500000, food: 1000000, costume: 300000, flowers: 150000, photo: 200000, other: 100000 };
+}
+
+function addVenue() {
+  if (venues.length >= 4) return;
+  venues.push(createVenue(`式場 ${['A','B','C','D'][venues.length]}`));
+  document.getElementById('addVenueBtn').disabled = venues.length >= 4;
+  renderAll();
+}
+
+function removeVenue(i) {
+  venues.splice(i, 1);
+  document.getElementById('addVenueBtn').disabled = false;
+  renderAll();
+}
+
+function renderAll() {
+  renderVenues();
+  renderChart();
+  renderSummary();
+}
+
+function renderVenues() {
+  const grid = document.getElementById('venuesGrid');
+  const cols = venues.length;
+  grid.className = `grid gap-4 mb-6 grid-cols-1 ${cols>=2?'md:grid-cols-2':''} ${cols>=3?'lg:grid-cols-3':''} ${cols>=4?'xl:grid-cols-4':''}`;
+  grid.innerHTML = '';
+  venues.forEach((v, i) => {
+    const total = getTotal(v);
+    const cpg = v.guests > 0 ? total / v.guests : 0;
+    const target = parseInt(document.getElementById('targetBudget').value) || 3000000;
+    const diff = total - target;
+    const card = document.createElement('div');
+    card.className = 'bg-gray-900 rounded-2xl p-4 border border-gray-800';
+    let diffHtml = diff > 0
+      ? `<span class="text-red-400 text-xs font-bold">▲ ¥${fmt(diff)} 超過</span>`
+      : `<span class="text-green-400 text-xs font-bold">▼ ¥${fmt(Math.abs(diff))} 以内</span>`;
+
+    card.innerHTML = `
+      <div class="flex items-center gap-2 mb-3">
+        <div class="w-3 h-3 rounded-full flex-shrink-0" style="background:${COLORS[i]}"></div>
+        <input type="text" value="${esc(v.name)}" placeholder="式場名"
+          class="flex-1 bg-transparent font-bold text-sm focus:outline-none border-b border-transparent focus:border-pink-500 pb-0.5"
+          aria-label="式場名" oninput="venues[${i}].name=this.value;renderChart();renderSummary()">
+        <button onclick="removeVenue(${i})" class="text-gray-600 hover:text-red-400 text-lg leading-none" aria-label="式場を削除">✕</button>
+      </div>
+      <div class="flex gap-2 mb-3">
+        <div class="flex-1">
+          <label class="text-xs text-gray-400">ゲスト人数</label>
+          <input type="number" min="1" max="1000" value="${v.guests}"
+            class="w-full bg-gray-800 border border-gray-700 rounded-lg px-2 py-1.5 text-sm font-mono focus:outline-none focus:border-pink-500 mt-1"
+            aria-label="ゲスト人数" oninput="venues[${i}].guests=parseInt(this.value)||1;renderAll()">
+        </div>
+      </div>
+      <div class="space-y-2 mb-3">
+        ${CATEGORIES.map(cat => `
+          <div class="flex items-center gap-2">
+            <label class="text-xs text-gray-400 w-16 flex-shrink-0">${cat.label}</label>
+            <div class="relative flex-1"><span class="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-gray-500">¥</span>
+            <input type="number" min="0" step="10000" value="${v[cat.key]}"
+              class="w-full bg-gray-800 border border-gray-700 rounded-lg pl-5 pr-2 py-1 text-xs font-mono focus:outline-none focus:border-pink-500"
+              aria-label="${cat.label}" oninput="venues[${i}]['${cat.key}']=parseInt(this.value)||0;renderAll()">
+            </div>
+          </div>`).join('')}
+      </div>
+      <div class="border-t border-gray-800 pt-3 space-y-1">
+        <div class="flex justify-between text-sm"><span class="text-gray-400">合計</span><span class="font-bold text-white">¥${fmt(total)}</span></div>
+        <div class="flex justify-between text-sm"><span class="text-gray-400">ゲスト単価</span><span class="font-bold text-pink-300">¥${fmt(Math.round(cpg))}/人</span></div>
+        <div class="flex justify-end">${diffHtml}</div>
+      </div>
+      <div class="mt-2">
+        <textarea placeholder="メモ..." rows="2" class="w-full bg-gray-800 border border-gray-700 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-pink-500 resize-none"
+          aria-label="メモ" oninput="venues[${i}].notes=this.value">${esc(v.notes)}</textarea>
+      </div>
+    `;
+    grid.appendChild(card);
+  });
+}
+
+function getTotal(v) {
+  return CATEGORIES.reduce((s, c) => s + (v[c.key] || 0), 0);
+}
+
+function fmt(n) {
+  return n.toLocaleString('ja-JP');
+}
+
+function esc(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function renderChart() {
+  if (venues.length < 1) return;
+  document.getElementById('chartSection').classList.remove('hidden');
+  const canvas = document.getElementById('barChart');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.parentElement.clientWidth - 40;
+  canvas.width = W;
+  canvas.height = 220;
+  ctx.clearRect(0,0,W,220);
+
+  const maxTotal = Math.max(...venues.map(getTotal), 1);
+  const barW = Math.min(80, (W - 60) / venues.length - 20);
+  const chartH = 170;
+  const top = 20;
+
+  venues.forEach((v, vi) => {
+    const x = 40 + vi * ((W - 40) / venues.length) + ((W - 40) / venues.length - barW) / 2;
+    let yOff = top + chartH;
+    CATEGORIES.forEach(cat => {
+      const val = v[cat.key] || 0;
+      const h = (val / maxTotal) * chartH;
+      ctx.fillStyle = cat.color;
+      ctx.fillRect(x, yOff - h, barW, h);
+      yOff -= h;
+    });
+    // Label
+    ctx.fillStyle = '#9ca3af';
+    ctx.font = '10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(v.name.substring(0,6), x + barW/2, top + chartH + 15);
+    // Total
+    ctx.fillStyle = '#f9fafb';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillText('¥' + fmt(getTotal(v)), x + barW/2, yOff - 4);
+  });
+
+  // Legend
+  let lx = 0;
+  CATEGORIES.forEach(cat => {
+    ctx.fillStyle = cat.color;
+    ctx.fillRect(lx + 2, 2, 10, 10);
+    ctx.fillStyle = '#9ca3af';
+    ctx.font = '9px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(cat.label, lx + 15, 11);
+    lx += cat.label.length * 7 + 20;
+    if (lx > W - 60) lx = 0;
+  });
+}
+
+function renderSummary() {
+  if (venues.length < 2) { document.getElementById('summarySection').classList.add('hidden'); return; }
+  document.getElementById('summarySection').classList.remove('hidden');
+  const container = document.getElementById('summaryTable');
+  container.innerHTML = '';
+  const table = document.createElement('table');
+  table.className = 'w-full text-xs';
+  const thead = document.createElement('thead');
+  thead.innerHTML = `<tr class="text-gray-400 border-b border-gray-800">
+    <th class="text-left py-1 pr-3"></th>
+    ${venues.map((v,i)=>`<th class="text-center px-2" style="color:${COLORS[i]}">${esc(v.name)}</th>`).join('')}
+  </tr>`;
+  table.appendChild(thead);
+  const tbody = document.createElement('tbody');
+  CATEGORIES.forEach(cat => {
+    const tr = document.createElement('tr');
+    tr.className = 'border-b border-gray-800 hover:bg-gray-800 transition-colors';
+    tr.innerHTML = `<td class="py-1.5 pr-3 text-gray-400">${cat.label}</td>${venues.map(v=>`<td class="text-center px-2 font-mono text-white">¥${fmt(v[cat.key]||0)}</td>`).join('')}`;
+    tbody.appendChild(tr);
+  });
+  const trTotal = document.createElement('tr');
+  trTotal.className = 'font-bold border-t-2 border-gray-700';
+  trTotal.innerHTML = `<td class="py-2 pr-3 text-gray-300">合計</td>${venues.map(v=>`<td class="text-center px-2 text-white font-mono">¥${fmt(getTotal(v))}</td>`).join('')}`;
+  tbody.appendChild(trTotal);
+  const trCpg = document.createElement('tr');
+  trCpg.innerHTML = `<td class="py-1 pr-3 text-pink-300 font-semibold">ゲスト単価</td>${venues.map(v=>`<td class="text-center px-2 text-pink-300 font-mono font-bold">¥${fmt(Math.round(getTotal(v)/Math.max(v.guests,1)))}</td>`).join('')}`;
+  tbody.appendChild(trCpg);
+  table.appendChild(tbody);
+  container.appendChild(table);
+}
+
+function saveComparison() {
+  localStorage.setItem(LS_KEY, JSON.stringify(venues));
+  alert('保存しました');
+}
+
+function loadComparison() {
+  const raw = localStorage.getItem(LS_KEY);
+  if (!raw) { alert('保存データがありません'); return; }
+  venues = JSON.parse(raw);
+  renderAll();
+}
+
+renderAll();
+window.addEventListener('resize', renderChart);
+</script>
+</body>
+</html>
